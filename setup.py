@@ -32,9 +32,14 @@ setup(
             'pub_cam_rect     = elegoo_src_ros2.espcam.pub_cam_rect:main',
             'pub_cam_vo       = elegoo_src_ros2.espcam.pub_cam_vo:main',
             'cap_calib_imgs   = elegoo_src_ros2.espcam.cap_calib_imgs:main',
+            'teach_record     = elegoo_src_ros2.espcam.teach_record:main',
+            'teach_repeat     = elegoo_src_ros2.espcam.teach_repeat:main',
+            'bug_capture      = elegoo_src_ros2.espcam.bug_capture:main',
+            'teleop_keys      = elegoo_src_ros2.misc.teleop_keys:main',
             # arduino serial
             'pub_serial_raw  = elegoo_src_ros2.serial.pub_serial_raw:main',
             'pub_serial_filt = elegoo_src_ros2.serial.pub_serial_filt:main',
+            'pub_serial_cmd  = elegoo_src_ros2.serial.pub_serial_cmd:main',
             # misc
             'image_view      = elegoo_src_ros2.misc.image_view:main',
         ],

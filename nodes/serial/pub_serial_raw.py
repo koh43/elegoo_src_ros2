@@ -3,9 +3,8 @@ from rclpy.node import Node
 from sensor_msgs.msg import Imu
 
 # Python
-import time
-import numpy as np
 import socket
+import numpy as np
 
 # Custom
 from elegoo_src_ros2_interfaces.msg import Ultrasonic, Voltage, LineTracker
@@ -33,90 +32,97 @@ class PUB_SERIAL_RAW(Node):
             self, 1/params['max_hz'], self.callback
         )
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self.sock.bind(("0.0.0.0", params['udp_port']))
+        self.sock.setblocking(False)
         self.buffer_size = params['buffer_size']
         self.load_constants()
-        self.calc_cov(params['num_calib_samples'])
+        self.cov_target = params['num_calib_samples']
+        self.cov_acc = []
+        self.cov_gyro = []
+        ros2_utils.loginfo(self, "pub_serial_raw ready (async covariance)")
 
     def load_constants(self):
         self.accel_sensitivity = 16384.0 # 2g
         self.gyro_sensitivity = 131.0 # ±250°/s
         self.gravity = 9.80665
         self.deg2rad = np.pi / 180.0
-
-    def read_socket(self):
-        data, _ = self.sock.recvfrom(self.buffer_size)
-        try:
-            decoded_data = data.decode()
-            return decoded_data
-        except:
-            return None
-
-    def calc_cov(self, num_calib_samples):
-        ros2_utils.loginfo(self, "===== Calculating IMU Covariance =====")
-        ros2_utils.loginfo(self, "Please leave the car stationary in a flat surface...")
-        acc_x, acc_y, acc_z = [], [], []
-        gyro_x, gyro_y, gyro_z = [], [], []
-        i = 0
-        while(i < num_calib_samples):
-            decoded_data = self.read_socket()
-            if decoded_data is None:
-                continue
-            sensor_data = self.get_data(decoded_data)
-            if 'IMU' in sensor_data.keys():
-                i += 1
-                if (i % 500 == 0):
-                    ros2_utils.loginfo(self, f"Progress... [{i}/{num_calib_samples}]")
-                acc_x.append((float(sensor_data['IMU'][0])/self.accel_sensitivity)*self.gravity)
-                acc_y.append((float(sensor_data['IMU'][1])/self.accel_sensitivity)*self.gravity)
-                acc_z.append((float(sensor_data['IMU'][2])/self.accel_sensitivity)*self.gravity)
-                gyro_x.append(float(sensor_data['IMU'][3])/self.gyro_sensitivity*self.deg2rad)
-                gyro_y.append(float(sensor_data['IMU'][4])/self.gyro_sensitivity*self.deg2rad)
-                gyro_z.append(float(sensor_data['IMU'][5])/self.gyro_sensitivity*self.deg2rad)
-        acc_data = np.vstack([acc_x, acc_y, acc_z])
-        gyro_data = np.vstack([gyro_x, gyro_y, gyro_z])
-        self.acc_offset = np.mean(acc_data, axis=1)
-        self.gyro_offset = np.mean(gyro_data, axis=1)
-        acc_var = np.var(acc_data, axis=1)
-        gyro_var = np.var(acc_data, axis=1)
+        # Stationary variances measured 2026-12-24 (car still, firmware calibrated).
+        # Replaced automatically once enough live samples are collected.
         self.acc_cov = [
-            acc_var[0], 0, 0,
-            0, acc_var[1], 0,
-            0, 0, acc_var[2]
+            0.00138, 0, 0,
+            0, 0.00098, 0,
+            0, 0, 0.00256
         ]
         self.gyro_cov = [
-            gyro_var[0], 0, 0,
-            0, gyro_var[1], 0,
-            0, 0, gyro_var[2]
+            3.6e-06, 0, 0,
+            0, 3.0e-06, 0,
+            0, 0, 3.7e-06
         ]
-        ros2_utils.loginfo(self, "IMU Offset Calibration complete!")
+
+    def read_latest(self):
+        latest = None
+        while True:
+            try:
+                data, _ = self.sock.recvfrom(self.buffer_size)
+            except BlockingIOError:
+                break
+            try:
+                latest = data.decode()
+            except UnicodeDecodeError:
+                pass
+        return latest
+
+    def collect_cov_sample(self, imu_vals):
+        if len(self.cov_acc) >= self.cov_target:
+            return
+        self.cov_acc.append(
+            [float(v) / self.accel_sensitivity * self.gravity for v in imu_vals[:3]]
+        )
+        self.cov_gyro.append(
+            [float(v) / self.gyro_sensitivity * self.deg2rad for v in imu_vals[3:]]
+        )
+        if len(self.cov_acc) >= self.cov_target:
+            acc_var = np.var(np.array(self.cov_acc), axis=0)
+            gyro_var = np.var(np.array(self.cov_gyro), axis=0)
+            self.acc_cov = [
+                acc_var[0], 0, 0,
+                0, acc_var[1], 0,
+                0, 0, acc_var[2]
+            ]
+            self.gyro_cov = [
+                gyro_var[0], 0, 0,
+                0, gyro_var[1], 0,
+                0, 0, gyro_var[2]
+            ]
+            ros2_utils.loginfo(self, "IMU covariance updated from live samples")
 
     def get_data(self, data):
         sensor_data = {}
         for sensor_raw_str in data.split('%')[:-1]:
-            if len(sensor_raw_str.split(':')) == 2:
-                sensor_name, sensor_data_str = sensor_raw_str.split(':')
-                for sensor_data_temp in sensor_data_str.split(','):
-                    sensor_data[sensor_name] = [float(x) for x in sensor_data_str.split(',')]
-                    # if sensor_name in sensor_data.keys():
-                    #     sensor_data[sensor_name].append(sensor_data_temp)
-                    # else:
-                    #     sensor_data[sensor_name] = [sensor_data_temp]
+            parts = sensor_raw_str.split(':')
+            if len(parts) != 2:
+                continue
+            sensor_name, sensor_data_str = parts
+            try:
+                sensor_data[sensor_name] = [float(x) for x in sensor_data_str.split(',')]
+            except ValueError:
+                continue
         return sensor_data
 
     def callback(self):
-        # start = time.time()
-        decoded_data = self.read_socket()
+        decoded_data = self.read_latest()
         if decoded_data is None:
             return
         sensor_data = self.get_data(decoded_data)
         if 'IMU' in sensor_data.keys():
+            self.collect_cov_sample(sensor_data['IMU'])
             msg = Imu()
             msg.header.frame_id = "my_src"
             msg.header.stamp = ros2_utils.now(self)
             msg.linear_acceleration.x = (float(sensor_data['IMU'][0])/self.accel_sensitivity)*self.gravity
             msg.linear_acceleration.y = (float(sensor_data['IMU'][1])/self.accel_sensitivity)*self.gravity
-            msg.linear_acceleration.z = (float(sensor_data['IMU'][2])/self.accel_sensitivity)*self.gravity - self.gravity
+            msg.linear_acceleration.z = (float(sensor_data['IMU'][2])/self.accel_sensitivity)*self.gravity
             msg.linear_acceleration_covariance = self.acc_cov
             msg.angular_velocity.x = float(sensor_data['IMU'][3])/self.gyro_sensitivity*self.deg2rad
             msg.angular_velocity.y = float(sensor_data['IMU'][4])/self.gyro_sensitivity*self.deg2rad
@@ -140,5 +146,3 @@ class PUB_SERIAL_RAW(Node):
             msg.m = float(sensor_data['LT'][1])
             msg.r = float(sensor_data['LT'][2])
             self.pub_line_tracker.publish(msg)
-        
-        # ros2_utils.loginfo(self, f"elapsed_time: {time.time() - start}")
