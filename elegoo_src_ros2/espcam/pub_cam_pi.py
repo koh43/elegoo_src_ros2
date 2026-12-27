@@ -15,6 +15,8 @@ def main(args=None):
         # np.rot90 quarter turns applied to captured frames (0 = as captured).
         'rotate_k': 0,
         'af_mode': 'continuous',
+        # True on this libcamera build (measured): captured arrays are BGR.
+        'input_bgr': True,
         'lens_position': 0.0,
         # Set calib_K / calib_dist / calib_newK (nested lists) after a
         # chessboard calibration of the Pi camera to undistort the rect topic.

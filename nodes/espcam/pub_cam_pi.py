@@ -89,7 +89,12 @@ class PUB_CAM_PI(Node):
                     pass
                 self.camera = None
                 continue
-            frame = cv2.cvtColor(arr, cv2.COLOR_RGB2BGR)
+            if self.params.get('input_bgr'):
+                # Measured on this libcamera build: RGB888 arrays arrive in
+                # BGR channel order despite the format name.
+                frame = arr
+            else:
+                frame = cv2.cvtColor(arr, cv2.COLOR_RGB2BGR)
             if self.rotate_k:
                 frame = np.rot90(frame, self.rotate_k).copy()
             with self.lock:
