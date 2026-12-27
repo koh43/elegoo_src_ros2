@@ -12,8 +12,8 @@ def main(args=None):
         'width': 640,
         'height': 480,
         'fps': 15,
-        # Camera is mounted rotated 90 deg; np.rot90 k=-1 turns frames upright.
-        'rotate_k': -1,
+        # np.rot90 quarter turns applied to captured frames (0 = as captured).
+        'rotate_k': 0,
         'af_mode': 'continuous',
         'lens_position': 0.0,
         # Set calib_K / calib_dist / calib_newK (nested lists) after a
